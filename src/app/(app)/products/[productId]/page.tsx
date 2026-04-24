@@ -12,6 +12,7 @@ import Link from 'next/link';
 import { Separator } from '@/components/ui/separator';
 import { useCartContext } from '@/contexts/cart-context';
 import type { ProductDetailsForCart } from '@/hooks/use-cart';
+import { useParams } from 'next/navigation';
 import { getProductById as fetchProductByIdApi } from '@/services/product-api'; // Import API function
 import type { Product as ApiProduct } from '@/services/product-api'; // Import Product type
 import { formatPkrFromUsd } from '@/lib/currency';
@@ -97,8 +98,9 @@ function ProductImageSlider({ images, productName }: { images: string[], product
 }
 
 
-export default function ProductDetailPage({ params }: { params: { productId: string } }) {
-  const { productId } = params;
+export default function ProductDetailPage() {
+  const params = useParams<{ productId: string }>();
+  const productId = params?.productId;
   const [product, setProduct] = useState<Product | null | undefined>(undefined); // undefined for initial loading state
   const { addItem } = useCartContext();
 

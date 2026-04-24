@@ -53,7 +53,8 @@ type DetectionResult = {
 };
 
 export default function DetectPage() {
-  const [isLoading, setIsLoading] = useState(false);
+  const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [isGeneratingInsights, setIsGeneratingInsights] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<DetectionResult | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
@@ -93,7 +94,8 @@ export default function DetectPage() {
   };
 
   const onSubmit: SubmitHandler<z.infer<typeof FormSchema>> = async (data) => {
-    setIsLoading(true);
+    setIsAnalyzing(true);
+    setIsGeneratingInsights(false);
     setError(null);
     setResult(null);
 
@@ -101,7 +103,7 @@ export default function DetectPage() {
 
     if (!imageFile) {
         setError("No image file provided after validation."); // Should not happen if form is valid
-        setIsLoading(false);
+        setIsAnalyzing(false);
         return;
     }
 
@@ -122,28 +124,45 @@ export default function DetectPage() {
       setResult(currentResult); 
 
       if (prediction.disease && prediction.disease !== 'Healthy') {
-        console.log(`Generating summary for: ${prediction.disease}`);
         const relevantProducts = MOCK_PRODUCTS.filter(p => p.suitableFor.includes(prediction.disease!));
 
-        // Run both AI calls in parallel to reduce total analysis time.
-        const [summaryRes, treatmentRes] = await Promise.all([
+        // Generate AI insights in background so disease result appears immediately.
+        setIsGeneratingInsights(true);
+        Promise.all([
           summarizeDiseaseInfo({ disease: prediction.disease }),
           suggestTreatmentOptions({
             disease: prediction.disease,
             availableProducts: relevantProducts.map(p => ({ name: p.name, description: p.description })),
           }),
-        ]);
-
-        currentResult.summary = summaryRes.summary;
-        currentResult.treatment = treatmentRes.treatmentOptions;
-        currentResult.prevention = treatmentRes.preventativeMeasures;
-        setResult({ ...currentResult });
+        ])
+          .then(([summaryRes, treatmentRes]) => {
+            currentResult.summary = summaryRes.summary;
+            currentResult.treatment = treatmentRes.treatmentOptions;
+            currentResult.prevention = treatmentRes.preventativeMeasures;
+            setResult({ ...currentResult });
+          })
+          .catch((insightErr: any) => {
+            console.error('Error during AI insight generation:', insightErr);
+            setError('Disease detected, but AI details are temporarily unavailable.');
+          })
+          .finally(() => {
+            setIsGeneratingInsights(false);
+          });
 
       } else if (prediction.disease === 'Healthy') {
-         console.log("Generating planting tips for Healthy plant...");
-         const tipsRes = await generatePlantingTips({ disease: 'Healthy' });
-         currentResult.plantingTips = tipsRes.plantingTips;
-         setResult({ ...currentResult });
+         setIsGeneratingInsights(true);
+         generatePlantingTips({ disease: 'Healthy' })
+           .then((tipsRes) => {
+             currentResult.plantingTips = tipsRes.plantingTips;
+             setResult({ ...currentResult });
+           })
+           .catch((insightErr: any) => {
+             console.error('Error during healthy planting tip generation:', insightErr);
+             setError('Plant is healthy, but AI planting tips are temporarily unavailable.');
+           })
+           .finally(() => {
+             setIsGeneratingInsights(false);
+           });
       } else {
         console.log("Disease prediction was null or unrecognized, but not 'Healthy'.");
         currentResult.summary = "Could not definitively identify a disease. The plant might be healthy or affected by an unknown issue.";
@@ -167,7 +186,7 @@ export default function DetectPage() {
             : (errorMessage || 'An unexpected error occurred. Please try again.')
       );
     } finally {
-      setIsLoading(false);
+      setIsAnalyzing(false);
     }
   };
 
@@ -241,7 +260,7 @@ export default function DetectPage() {
                             className="hidden"
                             // {...register("image")} // register can be used, but onChange handles setValue
                             onChange={handleFileChange} // Use manual handler
-                            disabled={isLoading}
+                            disabled={isAnalyzing}
                           />
                         </label>
                       </div>
@@ -251,8 +270,8 @@ export default function DetectPage() {
                 )}
               />
 
-              <Button type="submit" className="w-full" disabled={isLoading || !form.formState.isValid}>
-                {isLoading ? (
+              <Button type="submit" className="w-full" disabled={isAnalyzing || !form.formState.isValid}>
+                {isAnalyzing ? (
                   <>
                     <Activity className="mr-2 h-4 w-4 animate-spin" />
                     Analyzing...
@@ -272,7 +291,7 @@ export default function DetectPage() {
             </Alert>
           )}
 
-          {isLoading && !result && (
+          {isAnalyzing && !result && (
              <div className="mt-6 space-y-4">
                 <Skeleton className="h-8 w-1/4" />
                 <Skeleton className="h-20 w-full" />
@@ -298,8 +317,9 @@ export default function DetectPage() {
                     </div>
                  )}
 
-                  {isLoading && !result.summary && !result.treatment && !result.plantingTips ? (
+                  {isGeneratingInsights && !result.summary && !result.treatment && !result.plantingTips ? (
                       <div className="space-y-2">
+                         <p className="text-sm text-muted-foreground">Disease detected. Generating AI insights...</p>
                          <Skeleton className="h-4 w-3/4"/>
                          <Skeleton className="h-4 w-1/2"/>
                       </div>
@@ -313,7 +333,7 @@ export default function DetectPage() {
                   ) : null}
 
 
-                  {isLoading && !result.treatment && !result.prevention && result.disease !== 'Healthy' ? (
+                  {isGeneratingInsights && !result.treatment && !result.prevention && result.disease !== 'Healthy' ? (
                       <div className="space-y-2">
                          <Skeleton className="h-4 w-3/4"/>
                          <Skeleton className="h-4 w-1/2"/>
@@ -328,7 +348,7 @@ export default function DetectPage() {
                     </div>
                   ) : null}
 
-                  {isLoading && !result.plantingTips && result.disease === 'Healthy' ? (
+                  {isGeneratingInsights && !result.plantingTips && result.disease === 'Healthy' ? (
                      <div className="space-y-2">
                          <Skeleton className="h-4 w-3/4"/>
                          <Skeleton className="h-4 w-1/2"/>

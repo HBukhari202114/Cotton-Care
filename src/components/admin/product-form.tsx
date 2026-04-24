@@ -7,7 +7,6 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import * as z from 'zod';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription, CardFooter } from '@/components/ui/card';
@@ -21,11 +20,26 @@ const productFormSchema = z.object({
   price: z.coerce.number().positive('Price must be a positive number.'),
   category: z.string().min(2, 'Category is required.'),
   stock: z.coerce.number().int().min(0, 'Stock cannot be negative.'),
-  images: z.string().min(1, 'At least one image URL is required.').transform(value => value.split(',').map(url => url.trim()).filter(url => url.length > 0)),
-  suitableFor: z.string().optional().transform(value => value ? value.split(',').map(item => item.trim()).filter(item => item.length > 0) : []),
+  images: z
+    .string()
+    .min(1, 'At least one image URL is required.')
+    .refine(
+      value => value.split(',').map(url => url.trim()).filter(url => url.length > 0).length > 0,
+      'Please provide at least one valid image URL.'
+    ),
+  suitableFor: z.string().optional(),
 });
 
-export type ProductFormData = z.infer<typeof productFormSchema>;
+type ProductFormValues = z.infer<typeof productFormSchema>;
+export type ProductFormData = {
+  name: string;
+  description: string;
+  price: number;
+  category: string;
+  stock: number;
+  images: string[];
+  suitableFor: string[];
+};
 
 interface ProductFormProps {
   onSubmit: (data: ProductFormData) => Promise<void>;
@@ -40,7 +54,7 @@ export function ProductForm({
   isLoading = false,
   submitButtonText = 'Save Product',
 }: ProductFormProps) {
-  const form = useForm<ProductFormData>({
+  const form = useForm<ProductFormValues>({
     resolver: zodResolver(productFormSchema),
     defaultValues: {
       name: initialData?.name || '',
@@ -53,8 +67,15 @@ export function ProductForm({
     },
   });
 
-  const handleFormSubmit: SubmitHandler<ProductFormData> = async (data) => {
-    await onSubmit(data);
+  const handleFormSubmit: SubmitHandler<ProductFormValues> = async (data) => {
+    const parsed = productFormSchema.parse(data);
+    await onSubmit({
+      ...parsed,
+      images: parsed.images.split(',').map(url => url.trim()).filter(url => url.length > 0),
+      suitableFor: parsed.suitableFor
+        ? parsed.suitableFor.split(',').map(item => item.trim()).filter(item => item.length > 0)
+        : [],
+    });
   };
 
   return (
@@ -140,7 +161,7 @@ export function ProductForm({
                 <FormItem>
                   <FormLabel>Suitable For (comma-separated)</FormLabel>
                   <FormControl>
-                    <Input placeholder="e.g., Aphids, Powdery Mildew" {...field} />
+                    <Input placeholder="e.g., Aphids, Powdery Mildew" {...field} value={field.value ?? ''} />
                   </FormControl>
                   <FormMessage />
                 </FormItem>

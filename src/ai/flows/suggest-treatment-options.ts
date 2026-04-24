@@ -10,120 +10,145 @@
  * - SuggestTreatmentOptionsOutput - The return type for the suggestTreatmentOptions function.
  */
 
-import {ai} from '@/ai/ai-instance';
-import type {CottonDisease} from '@/services/cotton-disease-api'; // Use import type
-import {z} from 'genkit';
+export type SuggestTreatmentOptionsInput = {
+  disease:
+    | 'Aphids'
+    | 'Army worm'
+    | 'Bacterial blight'
+    | 'Cotton Boll Rot'
+    | 'Green Cotton Boll'
+    | 'Healthy'
+    | 'Powdery mildew'
+    | 'Target spot'
+    | 'Unknown';
+  availableProducts: Array<{ name: string; description: string }>;
+};
 
-const SuggestTreatmentOptionsInputSchema = z.object({
-  disease: z.enum([ // Use z.enum with the known values directly for validation
-        "Aphids",
-        "Army worm",
-        "Bacterial blight",
-        "Cotton Boll Rot",
-        "Green Cotton Boll",
-        "Healthy",
-        "Powdery mildew",
-        "Target spot",
-        "Unknown" // Include Unknown if the API might return it
-     ]).describe('The detected cotton disease.'),
-  availableProducts: z.array(
-    z.object({
-      name: z.string().describe('The name of the pesticide product.'),
-      description: z.string().describe('A description of the pesticide product.'),
-    })
-  ).describe('A list of available pesticide products.'),
-});
-export type SuggestTreatmentOptionsInput = z.infer<typeof SuggestTreatmentOptionsInputSchema>;
-
-const SuggestTreatmentOptionsOutputSchema = z.object({
-  treatmentOptions: z.string().describe('Suggested treatment options for the disease.'),
-  preventativeMeasures: z.string().describe('Preventative measures to avoid future outbreaks.'),
-});
-export type SuggestTreatmentOptionsOutput = z.infer<typeof SuggestTreatmentOptionsOutputSchema>;
+export type SuggestTreatmentOptionsOutput = {
+  treatmentOptions: string;
+  preventativeMeasures: string;
+};
 
 export async function suggestTreatmentOptions(
   input: SuggestTreatmentOptionsInput
 ): Promise<SuggestTreatmentOptionsOutput> {
+  const geminiKey =
+    process.env.BACKUP_GEMINI_API_KEY ||
+    process.env.GEMINI_API_KEY ||
+    process.env.GOOGLE_API_KEY ||
+    process.env.GOOGLE_GENAI_API_KEY;
+
   try {
-    return await suggestTreatmentOptionsFlow(input);
+    const token = process.env.HF_TOKEN;
+    if (token) {
+      const response = await fetch('https://router.huggingface.co/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: 'moonshotai/Kimi-K2-Instruct-0905',
+          messages: [
+            {
+              role: 'system',
+              content:
+                'You are an agronomy assistant for cotton. Return actionable treatment and prevention guidance.',
+            },
+            {
+              role: 'user',
+              content: `Disease: ${input.disease}
+Available products:
+${input.availableProducts.map(p => `- ${p.name}: ${p.description}`).join('\n')}
+
+Return exactly this format:
+Treatment: <text>
+Prevention: <text>`,
+            },
+          ],
+        }),
+      });
+
+      if (response.ok) {
+        const data = await response.json();
+        const content = data?.choices?.[0]?.message?.content?.trim() ?? '';
+        const treatmentMatch = content.match(/Treatment:\s*([\s\S]*?)(?:\nPrevention:|$)/i);
+        const preventionMatch = content.match(/Prevention:\s*([\s\S]*)$/i);
+
+        return {
+          treatmentOptions:
+            treatmentMatch?.[1]?.trim() ||
+            'Apply disease-targeted treatment based on local agronomy guidance and product labels.',
+          preventativeMeasures:
+            preventionMatch?.[1]?.trim() ||
+            'Maintain sanitation, monitor weekly, and use balanced irrigation and nutrition.',
+        };
+      }
+    }
+
+    if (geminiKey) {
+      const prompt = `You are an agronomy assistant for cotton.
+Disease: ${input.disease}
+Available products:
+${input.availableProducts.map(p => `- ${p.name}: ${p.description}`).join('\n')}
+
+Return exactly this format:
+Treatment: <text>
+Prevention: <text>`;
+
+      const geminiResponse = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${geminiKey}`,
+        {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({
+            contents: [{parts: [{text: prompt}]}],
+          }),
+        }
+      );
+
+      if (geminiResponse.ok) {
+        const data = await geminiResponse.json();
+        const content = data?.candidates?.[0]?.content?.parts?.map((p: {text?: string}) => p.text ?? '').join('').trim() ?? '';
+        const treatmentMatch = content.match(/Treatment:\s*([\s\S]*?)(?:\nPrevention:|$)/i);
+        const preventionMatch = content.match(/Prevention:\s*([\s\S]*)$/i);
+        return {
+          treatmentOptions:
+            treatmentMatch?.[1]?.trim() ||
+            'Apply disease-targeted treatment based on local agronomy guidance and product labels.',
+          preventativeMeasures:
+            preventionMatch?.[1]?.trim() ||
+            'Maintain sanitation, monitor weekly, and use balanced irrigation and nutrition.',
+        };
+      }
+    }
   } catch (error: any) {
     const message = typeof error?.message === 'string' ? error.message : '';
-    const isQuotaIssue =
-      message.includes('429') ||
-      message.toLowerCase().includes('quota exceeded') ||
-      message.toLowerCase().includes('too many requests');
+    const isRateIssue = message.includes('429') || message.toLowerCase().includes('too many requests');
 
-    if (isQuotaIssue) {
+    if (isRateIssue) {
       const productNames = input.availableProducts.map(p => p.name).join(', ');
       return {
         treatmentOptions: productNames
           ? `AI treatment generation is unavailable due to quota limits. Start with available products: ${productNames}. Follow product label dosage and local agronomy guidance.`
-          : 'AI treatment generation is unavailable due to quota limits. Use a disease-specific fungicide/insecticide based on local agronomy recommendations.',
+          : 'AI treatment generation is unavailable due to rate limits. Use a disease-specific fungicide/insecticide based on local agronomy recommendations.',
         preventativeMeasures:
           'Use clean seeds, rotate crops, avoid overhead irrigation late in the day, maintain field sanitation, and scout regularly to catch early symptoms.',
       };
     }
 
-    throw error;
+    return {
+      treatmentOptions:
+        'Could not generate AI treatment now. Apply a disease-specific treatment from your local agronomy recommendation.',
+      preventativeMeasures:
+        'Keep field hygiene strong, monitor crops frequently, and prevent standing moisture on foliage.',
+    };
   }
+
+  return {
+    treatmentOptions:
+      'Use a disease-specific product from your catalog and follow label dosage and local agronomy guidance.',
+    preventativeMeasures:
+      'Use clean seeds, rotate crops, remove infected debris, and inspect fields weekly.',
+  };
 }
-
-const prompt = ai.definePrompt({
-  name: 'suggestTreatmentOptionsPrompt',
-  input: {
-    schema: z.object({
-      disease: z.enum([ // Keep consistent with input schema
-            "Aphids",
-            "Army worm",
-            "Bacterial blight",
-            "Cotton Boll Rot",
-            "Green Cotton Boll",
-            "Healthy",
-            "Powdery mildew",
-            "Target spot",
-            "Unknown"
-        ]).describe('The detected cotton disease.'),
-      availableProducts: z.array(
-        z.object({
-          name: z.string().describe('The name of the pesticide product.'),
-          description: z.string().describe('A description of the pesticide product.'),
-        })
-      ).describe('A list of available pesticide products.'),
-    }),
-  },
-  output: {
-    schema: z.object({
-      treatmentOptions: z.string().describe('Suggested treatment options for the disease.'),
-      preventativeMeasures: z.string().describe('Preventative measures to avoid future outbreaks.'),
-    }),
-  },
-  prompt: `You are an expert in cotton disease management. Given the detected disease and available pesticide products, suggest treatment options and preventative measures.
-
-Disease: {{{disease}}}
-
-Available Products:
-{{#each availableProducts}}
-- Name: {{{name}}}
-  Description: {{{description}}}
-{{/each}}
-
-Treatment Options: Summarize treatment options using the available pesticide products.
-
-Preventative Measures: Suggest preventative measures to avoid future outbreaks of the disease.
-`,
-});
-
-const suggestTreatmentOptionsFlow = ai.defineFlow<
-  typeof SuggestTreatmentOptionsInputSchema,
-  typeof SuggestTreatmentOptionsOutputSchema
->(
-  {
-    name: 'suggestTreatmentOptionsFlow',
-    inputSchema: SuggestTreatmentOptionsInputSchema,
-    outputSchema: SuggestTreatmentOptionsOutputSchema,
-  },
-  async input => {
-    const {output} = await prompt(input);
-    return output!;
-  }
-);

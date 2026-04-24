@@ -11,6 +11,10 @@ export interface CartItem {
   quantity: number;
   image: string;
   stock: number; // Max available stock for this product
+  description?: string;
+  category?: string;
+  suitableFor?: string[];
+  images?: string[];
 }
 
 // Define ProductDetailsForCart which is what's passed when adding a new item.

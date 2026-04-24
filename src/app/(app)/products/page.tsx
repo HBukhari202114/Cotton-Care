@@ -122,10 +122,13 @@ function ProductsContent() {
            Pesticide Products
         </h1>
          {disease && (
-             <p className="text-muted-foreground mt-1">
-                 Showing products {products.length > 0 && products.length < allProductsBackup.length ? 'recommended for' : 'for'}: <Badge variant="secondary">{disease}</Badge>
-                 {products.length === 0 && !isLoading && <span className="ml-2">No specific recommendations found, showing all products.</span>}
-             </p>
+             <div className="text-muted-foreground mt-1 flex items-center gap-2 flex-wrap">
+                 <span>
+                   Showing products {products.length > 0 && products.length < allProductsBackup.length ? 'recommended for' : 'for'}:
+                 </span>
+                 <Badge variant="secondary">{disease}</Badge>
+                 {products.length === 0 && !isLoading && <span>No specific recommendations found, showing all products.</span>}
+             </div>
          )}
           {!disease && (
              <p className="text-muted-foreground mt-1">
